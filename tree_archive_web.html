@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Museum Tree Archive</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#faf8f4;--card:#fff;--ink:#1f1d1a;--mute:#6b665e;--line:#d9d3c7;--acc:#8a4b2a;--ok:#1f7a4d;--bad:#b3261e;--node:#f1e6d6}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171513;--card:#211e1b;--ink:#efe9df;--mute:#a39b8e;--line:#3a352f;--acc:#e0a070;--ok:#5fcf97;--bad:#ff8a80;--node:#3a3128}}
+*,*:before,*:after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,'Times New Roman',serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.6rem;margin:0 0 4px}h2{font-size:1rem;margin:0 0 8px;color:var(--acc)}
+.sub{color:var(--mute);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+input,textarea{width:100%;font:15px ui-monospace,Consolas,monospace;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{height:250px;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:inherit;font-size:.9rem;padding:8px 12px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:var(--bg);cursor:pointer}
+button.alt{background:transparent;color:var(--acc)}
+.view{overflow-x:auto;min-height:60px}
+.tr{font:.88rem ui-monospace,Consolas,monospace;color:var(--mute);margin-top:8px;overflow-wrap:anywhere}
+.tr b{color:var(--ink)}
+.msg{padding:10px 12px;border-radius:8px;font-size:.92rem;margin-top:10px;border:1px solid}
+.msg.ok{color:var(--ok);border-color:var(--ok)}.msg.bad{color:var(--bad);border-color:var(--bad)}
+svg text{font:12px ui-monospace,Consolas,monospace;fill:var(--ink);text-anchor:middle}
+.nd{fill:var(--node);stroke:var(--acc)}.em{fill:none;stroke:var(--mute);stroke-dasharray:3 3}.ed{stroke:var(--mute)}
+.sel{stroke-width:3.5}svg [data-k]{cursor:pointer}details{margin-top:10px}summary{cursor:pointer}.hint{color:var(--mute);font-size:.85rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Museum Tree Archive</h1>
+<p class="sub">Save a binary tree as text, clear it from memory, and rebuild the identical tree from the text alone.</p>
+
+<div class="card">
+<h2>1. Build or load a tree</h2>
+<p class="hint">Click a dashed square to add a left or right child there. Click a node to select it, then rename or delete it.</p>
+<div class="view" id="vb"></div>
+<div class="row">
+<input id="lab" style="max-width:170px" placeholder="label" aria-label="Label of selected node" spellcheck="false">
+<button class="alt" id="ren">Rename</button><button class="alt" id="del">Delete subtree</button>
+<button class="alt" id="ex">Load example</button><button class="alt" id="clr">Clear all</button>
+</div>
+<div class="row"><button id="go">Export, clear memory &amp; restore</button></div>
+<details><summary class="hint">Or load a tree from notation</summary>
+<input id="src" value="P(Q(R,#),S(#,T))" aria-label="Tree in nested notation" spellcheck="false">
+<p class="hint">node(left,right), # = missing child.</p><div class="row"><button class="alt" id="ld">Load</button></div></details>
+</div>
+
+<div id="msg"></div>
+
+<div class="grid">
+<div class="card"><h2>Original tree</h2><div class="view" id="vo"></div><div class="tr" id="to"></div></div>
+<div class="card"><h2>Restored from text only</h2><div class="view" id="vr"></div><div class="tr" id="tr"></div></div>
+</div>
+
+<div class="card">
+<h2>2. Exported text (editable)</h2>
+<textarea id="exp" spellcheck="false" aria-label="Exported text"></textarea>
+<div class="row">
+<button id="rs">Restore from this text</button>
+<button class="alt" id="d1">Change a label</button>
+<button class="alt" id="d2">Delete a “-” line</button>
+<button class="alt" id="d3">Cut off the end</button>
+</div>
+<p class="hint">Format: header, node count, one line per node in preorder (N length:label), “-” for every empty child, then a CRC32 checksum. Edit the text yourself, or use the buttons to damage it, then restore.</p>
+</div>
+</main>
+
+<script>
+var MAXN=2000,MAXL=80,MAGIC="MTREE 1",sig=null;
+function $(i){return document.getElementById(i)}
+function mk(l){return{label:l,left:null,right:null}}
+function parseNested(t){
+  var s=t.trim(),p=0;
+  function err(m){throw new Error("Notation error at position "+p+": "+m)}
+  function node(){
+    while(s[p]===" ")p++;
+    if(s[p]==="#"){p++;return null}
+    var a=p;while(p<s.length&&"(),#".indexOf(s[p])<0)p++;
+    var l=s.slice(a,p).trim();if(!l)err("expected a label");
+    var n=mk(l);
+    if(s[p]==="("){p++;n.left=node();if(s[p]!==",")err("expected ‘,’");p++;n.right=node();if(s[p]!==")")err("expected ‘)’");p++}
+    return n}
+  if(!s)return null;var r=node();if(p!==s.length)err("unexpected trailing text");
+  if(pre(r).length>MAXN)throw new Error("Tree exceeds "+MAXN+" nodes");return r}
+function pre(r){var o=[],st=[r];while(st.length){var n=st.pop();if(n){o.push(n.label);st.push(n.right);st.push(n.left)}}return o}
+function ino(r){var o=[],st=[],n=r;while(st.length||n){while(n){st.push(n);n=n.left}n=st.pop();o.push(n.label);n=n.right}return o}
+function crc32(str){
+  var b=new TextEncoder().encode(str),c,crc=0xFFFFFFFF;
+  for(var i=0;i<b.length;i++){c=(crc^b[i])&255;for(var k=0;k<8;k++)c=c&1?(c>>>1)^0xEDB88320:c>>>1;crc=(crc>>>8)^c}
+  return((crc^0xFFFFFFFF)>>>0).toString(16).padStart(8,"0")}
+function bodyOf(r){var out=[],st=[r];while(st.length){var x=st.pop();if(!x){out.push("-");continue}
+  out.push("N "+x.label.length+":"+x.label);st.push(x.right);st.push(x.left)}return out}
+function serialize(r){
+  var n=pre(r).length;if(n>MAXN)throw new Error("Tree has "+n+" nodes; limit is "+MAXN);
+  var body=bodyOf(r);
+  pre(r).forEach(function(l){if(l.length>MAXL)throw new Error("Label too long: "+l)});
+  var crc=crc32(["nodes "+n].concat(body).join("\n"));
+  return[MAGIC,"nodes "+n].concat(body).concat(["end "+crc]).join("\n")+"\n"}
+function deserialize(text){
+  function E(m){throw new Error(m)}
+  var L=text.replace(/\r\n/g,"\n").split("\n");if(L.length&&L[L.length-1]==="")L.pop();
+  if(!L.length)E("Empty input");
+  if(L[0]!==MAGIC)E("Line 1: expected header ‘"+MAGIC+"’, found ‘"+L[0].slice(0,40)+"’");
+  if(L.length<2||L[1].indexOf("nodes ")!==0)E("Line 2: missing ‘nodes <count>’ line (truncated export?)");
+  var decl=L[1].slice(6);if(!/^\d+$/.test(decl))E("Line 2: node count is not a number: ‘"+decl+"’");
+  decl=parseInt(decl,10);if(decl>MAXN)E("Line 2: node count "+decl+" outside 0.."+MAXN);
+  var root=null,st=[],nodes=0,done=false,i=2;
+  for(;i<L.length;i++){
+    var ln=i+1,line=L[i];
+    if(line.indexOf("end ")===0)break;
+    if(done)E("Line "+ln+": extra data after the tree is complete (expected ‘end’ line, found ‘"+line.slice(0,30)+"’)");
+    var child;
+    if(line==="-")child=null;
+    else if(line.indexOf("N ")===0){
+      var k=line.indexOf(":",2);
+      if(k<0||!/^\d+$/.test(line.slice(2,k)))E("Line "+ln+": node record must look like ‘N <len>:<label>’");
+      var size=parseInt(line.slice(2,k),10),rest=line.slice(k+1);
+      if(size<1||size>MAXL)E("Line "+ln+": label length "+size+" outside 1.."+MAXL);
+      if(rest.length!==size)E("Line "+ln+": label length is "+rest.length+" but record says "+size);
+      nodes++;if(nodes>decl)E("Line "+ln+": more nodes than the declared "+decl);
+      child=mk(rest)}
+    else E("Line "+ln+": unrecognised record ‘"+line.slice(0,30)+"’");
+    if(root===null&&!st.length&&!done){root=child;if(child===null)done=true}
+    else{var f=st[st.length-1];if(f[1]===0)f[0].left=child;else f[0].right=child;f[1]++}
+    if(child)st.push([child,0]);
+    while(st.length&&st[st.length-1][1]===2)st.pop();
+    if(!st.length&&(root!==null||child===null))done=true}
+  if(i>=L.length)E("Missing ‘end’ line: export is truncated");
+  if(!done)E("Line "+(i+1)+": tree is incomplete – "+st.length+" node(s) still missing child slots (truncated or records deleted)");
+  if(nodes!==decl)E("Declared "+decl+" nodes but found "+nodes);
+  if(i!==L.length-1)E("Line "+(i+2)+": unexpected data after ‘end’ line");
+  var want=L[i].slice(4).trim();
+  if(!/^[0-9a-f]{1,8}$/i.test(want))E("Line "+(i+1)+": checksum is not valid hex");
+  var got=crc32(L.slice(1,i).join("\n"));
+  if(parseInt(want,16)!==parseInt(got,16))E("Checksum mismatch (file says "+want+", content gives "+got+"): data was altered or corrupted");
+  return root}
+
+var hits=[];
+function draw(root,el,ed){
+  hits=ed?[]:hits;
+  var X=48,Y=60,cnt=0,items=[],edges=[],E={};
+  if(!root){el.innerHTML=ed?'<svg width="70" height="60"><rect class="em" data-k="0" x="19" y="16" width="32" height="28" rx="4"/><text x="35" y="34">+</text></svg>':'<p class="hint">(empty tree)</p>';if(ed){hits=[{root:1}];bind(el)}return}
+  function lay(n,d,p,sd){
+    if(n===E){var o={x:cnt++,d:d,e:1,p:p,sd:sd};items.push(o);return o}
+    var o={n:n,d:d},l=null,r=null,has=ed||n.left||n.right;
+    if(has)l=lay(n.left||E,d+1,n,"left");
+    o.x=cnt++;items.push(o);
+    if(has)r=lay(n.right||E,d+1,n,"right");
+    if(l)edges.push([o,l]);if(r)edges.push([o,r]);return o}
+  lay(root,0);
+  var md=0;items.forEach(function(o){if(o.d>md)md=o.d});
+  var W=cnt*X+20,H=(md+1)*Y+20,s='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Tree drawing">';
+  edges.forEach(function(e){s+='<line class="ed" x1="'+(e[0].x*X+34)+'" y1="'+(e[0].d*Y+26)+'" x2="'+(e[1].x*X+34)+'" y2="'+(e[1].d*Y+26)+'"/>'});
+  items.forEach(function(o){var cx=o.x*X+34,cy=o.d*Y+26,k="";
+    if(ed){k=' data-k="'+hits.length+'"';hits.push(o.e?{p:o.p,side:o.sd}:{n:o.n})}
+    if(o.e)s+='<rect class="em"'+k+' x="'+(cx-9)+'" y="'+(cy-9)+'" width="18" height="18" rx="3"/>'+(ed?'<text x="'+cx+'" y="'+(cy+4)+'" pointer-events="none">+</text>':'');
+    else{var t=o.n.label;if(t.length>6)t=t.slice(0,5)+"…";
+      s+='<circle class="nd'+(ed&&o.n===sel?' sel':'')+'"'+k+' cx="'+cx+'" cy="'+cy+'" r="18"/><text x="'+cx+'" y="'+(cy+4)+'" pointer-events="none">'+t.replace(/&/g,"&amp;").replace(/</g,"&lt;")+'</text>'}});
+  el.innerHTML=s+"</svg>";if(ed)bind(el)}
+function bind(el){el.querySelectorAll("[data-k]").forEach(function(e){e.onclick=function(){hit(hits[e.getAttribute("data-k")])}})}
+var tree=null,sel=null;
+function nextLabel(){var u=pre(tree),i;for(i=0;i<26;i++){var c=String.fromCharCode(65+i);if(u.indexOf(c)<0)return c}return"N"+(u.length+1)}
+function refresh(){draw(tree,$("vb"),true);$("lab").value=sel?sel.label:""}
+function hit(h){
+  if(h.root){tree=mk("A");sel=tree}
+  else if(h.p){var n=mk(nextLabel());h.p[h.side]=n;sel=n}
+  else sel=h.n;
+  refresh()}
+function findParent(t,x){var st=[t];while(st.length){var n=st.pop();if(!n)continue;if(n.left===x||n.right===x)return n;st.push(n.left);st.push(n.right)}return null}
+function clone(r){return r?JSON.parse(JSON.stringify(r)):null}
+function loadN(t){try{tree=parseNested(t);sel=null;refresh();$("msg").innerHTML=""}catch(e){say(e.message,false)}}
+function trav(r,el){el.innerHTML="<b>preorder:</b> ["+pre(r).join(", ")+"]<br><b>inorder:</b> ["+ino(r).join(", ")+"]<br><b>nodes:</b> "+pre(r).length}
+function say(t,ok){$("msg").innerHTML='<div class="msg '+(ok?"ok":"bad")+'">'+t.replace(/&/g,"&amp;").replace(/</g,"&lt;")+"</div>"}
+function sigOf(r){return bodyOf(r).join("|")}
+
+function restore(){
+  try{
+    var r=deserialize($("exp").value);
+    draw(r,$("vr"));trav(r,$("tr"));
+    if(sig===null)say("Restored successfully.",true);
+    else if(sigOf(r)===sig)say("Verified: restored tree has exactly the same shape, labels and missing branches as the original.",true);
+    else say("Text is valid but describes a different tree than the original.",false)
+  }catch(e){$("vr").innerHTML='<p class="hint">(nothing restored)</p>';$("tr").innerHTML="";say("REJECTED: "+e.message,false)}}
+$("go").onclick=function(){
+  if(!tree){say("Add at least a root node first.",false);return}
+  var r=clone(tree);
+  try{$("exp").value=serialize(r)}catch(e){say(e.message,false);return}
+  draw(r,$("vo"),false);trav(r,$("to"));
+  sig=sigOf(r);r=null; // export copy cleared from memory; only the text and a fingerprint remain
+  restore()};
+$("ren").onclick=function(){var v=$("lab").value.trim();if(sel&&v&&v.length<=MAXL){sel.label=v;refresh()}};
+$("del").onclick=function(){if(!sel)return;if(sel===tree)tree=null;else{var p=findParent(tree,sel);if(p.left===sel)p.left=null;else p.right=null}sel=null;refresh()};
+$("ex").onclick=function(){loadN("A(B(#,D),C)")};
+$("clr").onclick=function(){tree=null;sel=null;refresh()};
+$("ld").onclick=function(){loadN($("src").value)};
+$("rs").onclick=restore;
+function edit(fn){var L=$("exp").value.split("\n");fn(L);$("exp").value=L.join("\n");restore()}
+$("d1").onclick=function(){edit(function(L){for(var i=0;i<L.length;i++){var m=/^N (\d+):(.+)$/.exec(L[i]);if(m){L[i]="N "+m[1]+":"+(m[2][0]==="Z"?"Y":"Z")+m[2].slice(1);break}}})};
+$("d2").onclick=function(){edit(function(L){var i=L.indexOf("-");if(i>=0)L.splice(i,1)})};
+$("d3").onclick=function(){edit(function(L){L.splice(Math.max(3,L.length-5))})};
+loadN("A(B(#,D),C)");$("go").onclick();
+</script>
+</body>
+</html>

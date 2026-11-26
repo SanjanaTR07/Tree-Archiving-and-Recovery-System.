@@ -1,0 +1,14 @@
+MTREE 1
+nodes 5
+N 1:P
+N 1:X
+N 1:R
+-
+-
+-
+N 1:S
+-
+N 1:T
+-
+-
+end 948b8b60
